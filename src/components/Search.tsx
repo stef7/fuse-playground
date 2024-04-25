@@ -126,6 +126,7 @@ export const Search: React.FC<SearchProps> = ({ products, categories }) => {
                 <button
                   onClick={() => {
                     setInputValue(result.item.name);
+                    setFocusedOnce(true);
                   }}
                 >
                   {result.item.name}
