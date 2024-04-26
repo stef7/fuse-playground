@@ -2,8 +2,9 @@
 
 import { useAsync } from "@/hooks/useAsync";
 import { useDebounce } from "@/hooks/useDebounce";
-import type { FuseResult } from "fuse.js";
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import type { FuseGetFunction, FuseResult } from "fuse.js";
+import Image from "next/image";
+import React, { useMemo, useRef, useState } from "react";
 
 export type ProductRecord<Leaf = string> = {
   type: "product";
@@ -31,120 +32,129 @@ const synonyms = {
   electronic: ["automagic"],
 } as const satisfies Record<Lowercase<string>, Lowercase<string>[]>;
 const synonymMatchers = Object.keys(synonyms) as (keyof typeof synonyms)[];
-const withSynonyms = (input: string) => {
-  for (const matcher of synonymMatchers) {
-    input = input.replace(new RegExp(`\\b${matcher}\\b`, "gi"), ["$1", ...synonyms[matcher]].join("/"));
-  }
+const injectSynonyms = (input: string) => {
+  for (const matcher of synonymMatchers)
+    input = input.replace(new RegExp(`\\b(${matcher})\\b`, "ig"), ["$1", ...synonyms[matcher]].join("/"));
   return input;
 };
 
-const SearchResult: React.FC<FuseResult<SearchRecord>> = ({ item }) => {
+const SearchResult: React.FC<FuseResult<SearchRecord>> = ({ item, refIndex }) => {
   return (
-    <>
-      <h2 className="text-lg">
-        <span className="p-1 text-xs rounded bg-slate-600 text-white uppercase">{item.type}</span> {item.name}
-      </h2>
-      {item.type === "product" && (
-        <>
-          <p>{item.description}</p>
+    <div className="flex items-start gap-3">
+      <Image src={`https://source.unsplash.com/random/200x200/?${item.name}`} alt={item.name} width="200" height="200" className="display w-20 h-20 aspect-square object-cover" />
+      <div>
+        <h2 className="text-xl">
+          <span className="p-1 text-xs rounded bg-slate-600 text-white uppercase">{item.type}</span> {item.name}
+        </h2>
+        <p>{item.description}</p>
+        {item.type === "product" && (
           <p>
             ${item.price} - {item.material} - {item.category}
           </p>
-        </>
-      )}
-    </>
+        )}
+      </div>
+    </div>
   );
 };
 
 export const Search: React.FC<SearchProps> = ({ products, categories }) => {
-  const [focusedOnce, setFocusedOnce] = useState<boolean>();
+  const inputRef = useRef<HTMLInputElement>(null);
 
-  const searchIndex = useMemo(() => [...products, ...categories], [products, categories]);
-  useEffect(() => console.debug({ searchIndex, synonyms }), [searchIndex]);
+  const fuseImport = useAsync(async () => import("fuse.js"), []);
+  const fuse = useMemo(() => {
+    if (!fuseImport.value?.default) return;
+    const { default: Fuse } = fuseImport.value;
 
-  const fuse = useAsync(async () => (focusedOnce ? import("fuse.js") : undefined), [focusedOnce]);
-  const fuseSuggestions = useMemo(() => {
-    if (!fuse.value?.default) return;
-    return new fuse.value.default(searchIndex, {
-      keys: [{ name: "name", getFn: (item) => withSynonyms(item.name) }],
-      ignoreLocation: true,
-      threshold: 0.6,
-      useExtendedSearch: true,
-    });
-  }, [fuse.value?.default, searchIndex]);
-  const fuseSearch = useMemo(() => {
-    if (!fuse.value?.default) return;
-    return new fuse.value.default(searchIndex, {
+    const searchIndex = [...categories, ...products];
+    console.debug({ synonyms, categories, products, searchIndex });
+
+    const getFn: FuseGetFunction<SearchRecord> = (obj, path) => {
+      const value = Fuse.config.getFn(obj, path);
+      return typeof value === "string" ? injectSynonyms(value) : value?.map(injectSynonyms);
+    };
+
+    const suggestions = new Fuse(searchIndex, {
       keys: [
-        { name: "name", weight: 2, getFn: (item) => withSynonyms(item.name) },
-        { name: "ALL_VALUES", getFn: (item) => withSynonyms(Object.values(item).join(" ")) },
+        { name: "name", weight: 2 },
         { name: "type", weight: 0.5 },
       ],
-      ignoreLocation: true,
-      threshold: 0.25,
+      getFn,
+      threshold: 0.8,
       useExtendedSearch: true,
     });
-  }, [fuse.value?.default, searchIndex]);
+
+    const results = new Fuse(searchIndex, {
+      keys: [
+        { name: "name", weight: 2 },
+        { name: "description", weight: 0.5 },
+        { name: "material" },
+        { name: "category" },
+        {
+          name: "ALL_VALUES",
+          weight: 0.5,
+          getFn: (item) =>
+            ["name", "description", "material", "category"].flatMap((path) => getFn(item, path)).join(" "),
+        },
+        { name: "type", weight: 0.5 },
+      ],
+      getFn,
+      distance: 300,
+      threshold: 0.5,
+      useExtendedSearch: true,
+    });
+
+    return { suggestions, results };
+  }, [fuseImport, categories, products]);
 
   const [inputValue, setInputValue] = useState("");
   const inputValueDebounced = useDebounce(inputValue, 100);
 
-  const searchResults = useMemo(() => fuseSearch?.search(inputValueDebounced), [fuseSearch, inputValueDebounced]);
-
+  const results = useMemo(() => fuse?.results?.search(inputValueDebounced), [fuse?.results, inputValueDebounced]);
   const suggestions = useMemo(
-    () => fuseSuggestions?.search(inputValueDebounced),
-    [fuseSuggestions, inputValueDebounced],
+    () => fuse?.suggestions?.search(inputValueDebounced || { type: "category" }, { limit: 10 }),
+    [fuse?.suggestions, inputValueDebounced],
   );
-  const remainingLength = 10 - (suggestions?.length ?? 0);
 
   return (
     <form onSubmit={(ev) => ev.preventDefault()} className="relative p-4">
       <input
         type="text"
-        onFocus={focusedOnce ? undefined : () => setFocusedOnce(true)}
         onChange={(event) => setInputValue(event.target.value)}
         value={inputValue}
-        className="border-4 p-2 text-lg w-96 max-w-full sticky top-4"
+        className="border-4 p-2 text-lg w-full sticky top-4"
         id="searchPattern"
+        ref={inputRef}
       />
 
-      <ul>
-        {[
-          ...(suggestions ?? []),
-          ...(remainingLength > 0
-            ? categories
-                .flatMap((item) =>
-                  !suggestions?.some((r) => r.item === item) ? [{ item, refIndex: searchIndex.indexOf(item) }] : [],
-                )
-                .slice(0 - remainingLength)
-            : []),
-        ]
-          .slice(0, 10)
-          .map((result) => {
+      <div className="flex flex-col md:flex-row gap-4">
+        <ul className="flex-shrink-0 md:basis-80">
+          {suggestions?.map((result) => {
             return (
               <li key={result.refIndex} className="mt-4">
                 <button
                   onClick={() => {
                     setInputValue(result.item.name);
-                    setFocusedOnce(true);
+                    inputRef.current?.focus();
                   }}
+                  className="[text-align:inherit] underline"
                 >
                   {result.item.name}
                 </button>
               </li>
             );
           })}
-      </ul>
+        </ul>
 
-      <ol>
-        {searchResults?.map((result) => {
-          return (
-            <li key={result.refIndex} className="mt-4">
-              <SearchResult {...result} />
-            </li>
-          );
-        })}
-      </ol>
+        <ol className="flex-grow">
+          {results?.map((result) => {
+            return (
+              <li key={result.refIndex} className="mt-4">
+                <SearchResult {...result} />
+              </li>
+            );
+          })}
+        </ol>
+      </div>
     </form>
   );
 };
