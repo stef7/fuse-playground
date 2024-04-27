@@ -38,10 +38,16 @@ const injectSynonyms = (input: string) => {
   return input;
 };
 
-const SearchResult: React.FC<FuseResult<SearchRecord>> = ({ item, refIndex }) => {
+const SearchResult: React.FC<FuseResult<SearchRecord>> = ({ item }) => {
   return (
     <div className="flex items-start gap-3">
-      <Image src={`https://source.unsplash.com/random/200x200/?${item.name}`} alt={item.name} width="200" height="200" className="display w-20 h-20 aspect-square object-cover" />
+      <Image
+        src={`https://source.unsplash.com/random/200x200/?${item.name}`}
+        alt={item.name}
+        width="200"
+        height="200"
+        className="display w-20 h-20 aspect-square object-cover"
+      />
       <div>
         <h2 className="text-xl">
           <span className="p-1 text-xs rounded bg-slate-600 text-white uppercase">{item.type}</span> {item.name}
@@ -60,13 +66,12 @@ const SearchResult: React.FC<FuseResult<SearchRecord>> = ({ item, refIndex }) =>
 export const Search: React.FC<SearchProps> = ({ products, categories }) => {
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const fuseImport = useAsync(async () => import("fuse.js"), []);
+  const { value: Fuse } = useAsync(async () => (await import("fuse.js")).default, []);
   const fuse = useMemo(() => {
-    if (!fuseImport.value?.default) return;
-    const { default: Fuse } = fuseImport.value;
+    if (!Fuse) return;
 
     const searchIndex = [...categories, ...products];
-    console.debug({ synonyms, categories, products, searchIndex });
+    console.debug({ synonyms, searchIndex });
 
     const getFn: FuseGetFunction<SearchRecord> = (obj, path) => {
       const value = Fuse.config.getFn(obj, path);
@@ -104,10 +109,10 @@ export const Search: React.FC<SearchProps> = ({ products, categories }) => {
     });
 
     return { suggestions, results };
-  }, [fuseImport, categories, products]);
+  }, [Fuse, categories, products]);
 
   const [inputValue, setInputValue] = useState("");
-  const inputValueDebounced = useDebounce(inputValue, 100);
+  const [inputValueDebounced, setInputValueDebounced] = useDebounce(inputValue, 500);
 
   const results = useMemo(() => fuse?.results?.search(inputValueDebounced), [fuse?.results, inputValueDebounced]);
   const suggestions = useMemo(
@@ -134,6 +139,7 @@ export const Search: React.FC<SearchProps> = ({ products, categories }) => {
                 <button
                   onClick={() => {
                     setInputValue(result.item.name);
+                    setInputValueDebounced(result.item.name);
                     inputRef.current?.focus();
                   }}
                   className="[text-align:inherit] underline"

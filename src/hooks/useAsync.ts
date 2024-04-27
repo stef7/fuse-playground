@@ -1,6 +1,6 @@
 import { DependencyList, useCallback, useEffect, useState } from "react";
 
-export const useAsync = <T,>(factory: () => Promise<T>, dependencies: DependencyList = []) => {
+export const useAsync = <T>(factory: () => Promise<T>, dependencies: DependencyList = []) => {
   const [loading, setLoading] = useState<boolean>();
   const [error, setError] = useState<unknown>();
   const [value, setValue] = useState<T>();
@@ -10,8 +10,8 @@ export const useAsync = <T,>(factory: () => Promise<T>, dependencies: Dependency
     setError(undefined);
     setValue(undefined);
     factory()
-      .then(setValue)
-      .catch(setError)
+      .then((value) => setValue(() => value))
+      .catch((error) => setError(() => error))
       .finally(() => setLoading(false));
   }, dependencies);
 
